@@ -28,16 +28,21 @@ function FakePlayer() {
     this.log = [];
 }
 FakePlayer.prototype.mute = function () { this.muted = true; this.log.push('mute'); };
-FakePlayer.prototype.unMute = function () { this.muted = false; this.log.push('unmute'); };
+FakePlayer.prototype.unMute = function () {
+    this.muted = false;
+    this.volume = 100;
+    this.log.push('unmute');
+};
 FakePlayer.prototype.setVolume = function (value) { this.volume = value; this.log.push('set:' + value); };
 FakePlayer.prototype.getVolume = function () { return this.volume; };
 FakePlayer.prototype.isMuted = function () { return this.muted; };
 FakePlayer.prototype.getPlayerState = function () { return this.state; };
 FakePlayer.prototype.getVideoData = function () { return this.videoId ? { video_id: this.videoId } : {}; };
 FakePlayer.prototype.loadVideoById = function (id) {
+    this.videoId = typeof id === 'string' ? id : id.videoId;
     this.volume = 100;
     this.muted = false;
-    this.log.push('load:' + (typeof id === 'string' ? id : id.videoId));
+    this.log.push('load:' + this.videoId);
 };
 FakePlayer.prototype.playVideo = function () { this.log.push('play'); };
 
@@ -80,6 +85,7 @@ function run(saved, player) {
 test('換歌先排隊且保持靜音，音量確認後才播放，開始播放後連續確認才開聲', () => {
     const player = new FakePlayer();
     player.cueVideoById = function (id) {
+        this.videoId = id;
         this.volume = 100;
         this.muted = false;
         this.log.push('cue:' + id);
@@ -94,6 +100,7 @@ test('換歌先排隊且保持靜音，音量確認後才播放，開始播放�
     env.context.tickYoutubeVolumeHold();
     assert.ok(player.log.indexOf('play') > player.log.indexOf('cue:abcdefghijk'));
     assert.equal(player.muted, true);
+    player.state = 1;
     env.context.onPlayerStateChange({ data: 1 });
     env.context.tickYoutubeVolumeHold();
     assert.equal(player.muted, true);
@@ -131,6 +138,7 @@ test('YouTube 仍回報 100 時不開聲，音量跟上後連續確認才開聲'
     env.context.loadYoutubeVideoNow(player, 'abcdefghijk');
     player.volume = 100;
     player.muted = false;
+    player.state = 1;
     env.context.onPlayerStateChange({ data: 1 });
     env.context.tickYoutubeVolumeHold();
     assert.equal(player.muted, true);

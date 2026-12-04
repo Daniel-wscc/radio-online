@@ -316,13 +316,15 @@ function syncYoutubeVolume(force) {
         var actual = typeof youtubePlayer.getVolume === 'function' ? youtubePlayer.getVolume() : null;
         var muted = typeof youtubePlayer.isMuted === 'function' ? !!youtubePlayer.isMuted() : null;
         var volumeOk = actual === null || actual === wanted;
-        var muteOk = currentVolume === 0 ? (muted === null || muted === true) : (muted === null || muted === false);
+        var muteOk = wanted === 0 ? (muted === null || muted === true) : (muted === null || muted === false);
         if (!force && actual !== null && volumeOk && muteOk) return;
-        youtubePlayer.setVolume(wanted);
-        if (currentVolume === 0) {
+        // webOS 的 unMute 會把新影片拉回 100。要出聲時先開聲再設音量；目標 0 則只靜音。
+        if (wanted === 0) {
             if (typeof youtubePlayer.mute === 'function') youtubePlayer.mute();
-        } else if (typeof youtubePlayer.unMute === 'function') {
-            youtubePlayer.unMute();
+            youtubePlayer.setVolume(0);
+        } else {
+            if (typeof youtubePlayer.unMute === 'function') youtubePlayer.unMute();
+            youtubePlayer.setVolume(wanted);
         }
         if (typeof logYoutubeVolume === 'function') logYoutubeVolume(force ? 'sync-force' : 'sync');
     } catch (error) {
@@ -356,9 +358,9 @@ function youtubeTargetVolume() {
 
 function youtubeVideoMatchesTarget() {
     var currentId;
-    if (typeof youtubeCueVideoId === 'undefined' || !youtubeCueVideoId) return true;
+    if (typeof youtubeCueVideoId === 'undefined' || !youtubeCueVideoId) return false;
     currentId = typeof readYoutubeVideoId === 'function' ? readYoutubeVideoId() : null;
-    if (!currentId) return true;
+    if (!currentId) return false;
     return currentId === youtubeCueVideoId;
 }
 
@@ -411,11 +413,12 @@ function releaseYoutubeVolumeHold() {
         youtubeVolumeHoldTimer = null;
     }
     try {
-        if (youtubePlayer && typeof youtubePlayer.setVolume === 'function') youtubePlayer.setVolume(wanted);
         if (wanted === 0) {
             if (youtubePlayer && typeof youtubePlayer.mute === 'function') youtubePlayer.mute();
-        } else if (youtubePlayer && typeof youtubePlayer.unMute === 'function') {
-            youtubePlayer.unMute();
+            if (youtubePlayer && typeof youtubePlayer.setVolume === 'function') youtubePlayer.setVolume(0);
+        } else {
+            if (youtubePlayer && typeof youtubePlayer.unMute === 'function') youtubePlayer.unMute();
+            if (youtubePlayer && typeof youtubePlayer.setVolume === 'function') youtubePlayer.setVolume(wanted);
         }
     } catch (error) {}
     logYoutubeVolume('release');
@@ -424,15 +427,14 @@ function releaseYoutubeVolumeHold() {
 
 function tickYoutubeVolumeHold() {
     var elapsed;
-    var videoReady;
     var playingState;
+    var videoReady;
     if (!youtubeVolumeIsHeld()) return;
     applyYoutubeVolumeMuted();
     if (typeof youtubeVolumeHoldStarted !== 'number') youtubeVolumeHoldStarted = Date.now();
     elapsed = Date.now() - youtubeVolumeHoldStarted;
-    videoReady = !!(typeof youtubeVolumeHeardCued !== 'undefined' && youtubeVolumeHeardCued) ||
-        youtubeVideoMatchesTarget();
-    if (!youtubeVolumePlaybackStarted && ((videoReady && youtubeVolumeMatches()) || elapsed >= 2000)) {
+    videoReady = youtubeVideoMatchesTarget();
+    if (!youtubeVolumePlaybackStarted && videoReady && (youtubeVolumeMatches() || elapsed >= 2000)) {
         youtubeVolumePlaybackStarted = true;
         try {
             if (youtubePlayer && typeof youtubePlayer.playVideo === 'function') youtubePlayer.playVideo();
@@ -440,17 +442,17 @@ function tickYoutubeVolumeHold() {
         applyYoutubeVolumeMuted();
         logYoutubeVolume(youtubeVolumeMatches() ? 'play-muted' : 'play-muted-timeout');
     }
-    if (!youtubeVolumeHeardPlaying && youtubeVolumePlaybackStarted && youtubeVideoMatchesTarget() &&
-        youtubePlayer && typeof youtubePlayer.getPlayerState === 'function') {
-        try {
-            playingState = youtubePlayer.getPlayerState();
-            if (playingState === 1) youtubeVolumeHeardPlaying = true;
-        } catch (error) {}
+    playingState = null;
+    if (youtubePlayer && typeof youtubePlayer.getPlayerState === 'function') {
+        try { playingState = youtubePlayer.getPlayerState(); } catch (error) { playingState = null; }
     }
-    if (youtubeVolumePlaybackStarted && youtubeVolumeHeardPlaying && youtubeVideoMatchesTarget() && youtubeVolumeMatches()) {
+    if (!youtubeVolumeHeardPlaying && youtubeVolumePlaybackStarted && videoReady && playingState === 1) {
+        youtubeVolumeHeardPlaying = true;
+    }
+    if (youtubeVolumePlaybackStarted && youtubeVolumeHeardPlaying && videoReady && youtubeVolumeMatches() && playingState === 1) {
         if (typeof youtubeVolumeConfirmCount !== 'number') youtubeVolumeConfirmCount = 0;
         youtubeVolumeConfirmCount += 1;
-        if (youtubeVolumeConfirmCount >= 2 || elapsed >= 2000) {
+        if (youtubeVolumeConfirmCount >= 2) {
             releaseYoutubeVolumeHold();
             return;
         }
@@ -458,7 +460,9 @@ function tickYoutubeVolumeHold() {
         youtubeVolumeConfirmCount = 0;
     }
     if (elapsed >= 8000) {
+        youtubeVolumeHold = false;
         youtubeVolumeHoldTimer = null;
+        applyYoutubeVolumeMuted();
         logYoutubeVolume('hold-timeout');
         return;
     }
@@ -467,7 +471,7 @@ function tickYoutubeVolumeHold() {
 
 function beginYoutubeVolumeHold(videoId, usedCue) {
     youtubeVolumeHold = true;
-    youtubeVolumeHeardCued = !usedCue;
+    youtubeVolumeHeardCued = false;
     youtubeVolumeHeardPlaying = false;
     youtubeVolumePlaybackStarted = !usedCue;
     youtubeVolumeConfirmCount = 0;
@@ -488,8 +492,12 @@ function noteYoutubeVolumeState(playerState) {
     var matchesVideo;
     if (!youtubeVolumeIsHeld()) return false;
     matchesVideo = youtubeVideoMatchesTarget();
-    if (playerState === 5 && matchesVideo) youtubeVolumeHeardCued = true;
-    if (playerState === 1 && matchesVideo) youtubeVolumeHeardPlaying = true;
+    if (!matchesVideo) {
+        youtubeVolumeHeardPlaying = false;
+    } else {
+        if (playerState === 5) youtubeVolumeHeardCued = true;
+        if (playerState === 1) youtubeVolumeHeardPlaying = true;
+    }
     applyYoutubeVolumeMuted();
     logYoutubeVolume('state');
     return true;
@@ -590,14 +598,20 @@ function resumeYoutubeFromBackground() {
     var wanted = 100;
     try { wanted = Math.round(getSavedVolume() * 100); } catch (error) { wanted = 100; }
     if (isNaN(wanted)) wanted = 100;
-    if (typeof player.setVolume === 'function') player.setVolume(wanted);
-    syncYoutubeVolume();
-    player.playVideo();
-    if (typeof player.setVolume === 'function') player.setVolume(wanted);
     if (wanted === 0) {
         if (typeof player.mute === 'function') player.mute();
-    } else if (typeof player.unMute === 'function') {
-        player.unMute();
+        if (typeof player.setVolume === 'function') player.setVolume(0);
+    } else if (typeof player.setVolume === 'function') {
+        player.setVolume(wanted);
+    }
+    syncYoutubeVolume();
+    player.playVideo();
+    if (wanted === 0) {
+        if (typeof player.mute === 'function') player.mute();
+        if (typeof player.setVolume === 'function') player.setVolume(0);
+    } else {
+        if (typeof player.unMute === 'function') player.unMute();
+        if (typeof player.setVolume === 'function') player.setVolume(wanted);
     }
     syncYoutubeVolume();
     armYoutubeVolumeChecks();
@@ -758,8 +772,14 @@ function loadYoutubeVideoNow(player, videoId) {
     wanted = youtubeTargetVolume();
     if (typeof player.mute === 'function') player.mute();
     if (typeof player.setVolume === 'function') player.setVolume(wanted);
-    if (usedCue) player.cueVideoById(videoId);
-    else player.loadVideoById(videoId);
+    try {
+        if (usedCue) player.cueVideoById(videoId);
+        else player.loadVideoById(videoId);
+    } catch (error) {
+        try {
+            if (typeof player.loadVideoById === 'function') player.loadVideoById(videoId);
+        } catch (again) {}
+    }
     if (typeof player.mute === 'function') player.mute();
     if (typeof player.setVolume === 'function') player.setVolume(wanted);
     logYoutubeVolume(usedCue ? 'cue' : 'load');
@@ -1493,7 +1513,9 @@ function handleStateUpdate(state) {
 
             if (currentPlayerVideoId && currentPlayerVideoId === newVideoId && isCurrentlyPlaying) {
                 console.log('播放器已經在播放目標影片且正在播放中，跳過重新載入:', newVideoId);
-                // 只更新播放清單和索引，不觸發重新載入
+                if (typeof youtubeVolumeIsHeld === 'function' && youtubeVolumeIsHeld() && typeof applyYoutubeVolumeMuted === 'function') {
+                    applyYoutubeVolumeMuted();
+                }
                 updatePlaylistUI();
                 updateNavigationButtons();
                 return;
@@ -2387,8 +2409,11 @@ function clearYoutubePlaylist() {
 
 // 修改 onPlayerStateChange 函數
 function onPlayerStateChange(event) {
-    updatePlayPauseButton();
     var playerState = event && event.data;
+    if (typeof youtubeVolumeIsHeld === 'function' && youtubeVolumeIsHeld() && typeof applyYoutubeVolumeMuted === 'function') {
+        applyYoutubeVolumeMuted();
+    }
+    updatePlayPauseButton();
     var states = (typeof YT !== 'undefined' && YT.PlayerState) ? YT.PlayerState : null;
     var playingNow = (states && playerState === states.PLAYING) || playerState === 1;
     var pausedNow = (states && playerState === states.PAUSED) || playerState === 2;

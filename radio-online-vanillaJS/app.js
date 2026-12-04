@@ -215,17 +215,22 @@ function layoutYoutubeFrame() {
     var frame = document.getElementById('ytFrame');
     if (!frame) return;
     ensureYoutubeFrameHost();
-    if (!isYoutubeMode) {
+    if (!isYoutubeMode || !playlist || !playlist.length) {
         frame.style.display = 'none';
         return;
     }
-    var anchor = document.getElementById('ytStage');
-    if (playerExpanded && playlist.length) anchor = document.getElementById('videoTarget');
-    else if (playlist.length) anchor = document.getElementById('miniThumbSlot');
-    if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return;
+    var anchor = document.getElementById(playerExpanded ? 'videoTarget' : 'miniThumbSlot');
+    if (!anchor || typeof anchor.getBoundingClientRect !== 'function') {
+        frame.style.display = 'none';
+        return;
+    }
     var rect = anchor.getBoundingClientRect();
-    if (!(rect.width > 0) || !(rect.height > 0)) return;
+    if (!(rect.width > 0) || !(rect.height > 0)) {
+        frame.style.display = 'none';
+        return;
+    }
     frame.style.display = 'block';
+    frame.style.pointerEvents = playerExpanded ? 'auto' : 'none';
     frame.style.position = 'fixed';
     frame.style.margin = '0';
     frame.style.left = rect.left + 'px';
@@ -254,12 +259,35 @@ function syncYoutubeChrome() {
         section.classList.toggle('has-queue', isYoutubeMode && playlist.length > 0);
         section.classList.toggle('is-expanded', expanded);
     }
-    if (bar) bar.hidden = !(isYoutubeMode && playlist.length > 0) || expanded;
+    if (bar) {
+        bar.hidden = !(isYoutubeMode && playlist.length > 0) || expanded;
+        bar.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    }
     if (stage) stage.style.display = isYoutubeMode ? 'none' : '';
     placeNode('playbackControls', expanded ? 'expandedControlsHost' : 'miniControlsHost');
     placeNode('playlistContainer', expanded ? 'expandedQueueHost' : 'queueHost');
     layoutYoutubeFrame();
     updateMiniTitle();
+}
+
+function concealYoutubePlayer() {
+    playerExpanded = false;
+    youtubeCueVideoId = null;
+    youtubeVolumeHold = false;
+    youtubeVolumeHeardPlaying = false;
+    youtubeVolumePlaybackStarted = false;
+    youtubeVolumeConfirmCount = 0;
+    if (typeof youtubeVolumeHoldTimer !== 'undefined' && youtubeVolumeHoldTimer) {
+        clearTimeout(youtubeVolumeHoldTimer);
+        youtubeVolumeHoldTimer = null;
+    }
+    markYoutubePlaybackPaused('stop');
+    if (youtubePlayer && typeof youtubePlayer.stopVideo === 'function') {
+        try { youtubePlayer.stopVideo(); } catch (error) {}
+    }
+    if (youtubePlayer && typeof youtubePlayer.mute === 'function') {
+        try { youtubePlayer.mute(); } catch (error) {}
+    }
 }
 
 function setPlayerExpanded(open) {
@@ -1159,8 +1187,40 @@ function setupEventListeners() {
     if (shuffleButton) shuffleButton.addEventListener('click', shufflePlaylist);
     var expandPlayerButton = document.getElementById('expandPlayerButton');
     var collapsePlayerButton = document.getElementById('collapsePlayerButton');
-    if (expandPlayerButton) expandPlayerButton.addEventListener('click', function () { setPlayerExpanded(true); });
-    if (collapsePlayerButton) collapsePlayerButton.addEventListener('click', function () { setPlayerExpanded(false); });
+    if (expandPlayerButton) expandPlayerButton.addEventListener('click', function (event) {
+        if (event && event.stopPropagation) event.stopPropagation();
+        setPlayerExpanded(true);
+    });
+    if (collapsePlayerButton) collapsePlayerButton.addEventListener('click', function (event) {
+        if (event && event.stopPropagation) event.stopPropagation();
+        setPlayerExpanded(false);
+    });
+    var playerBar = document.getElementById('playerBar');
+    function playerBarControlTarget(node) {
+        while (node && node !== playerBar) {
+            var tag = node.tagName;
+            if (tag === 'BUTTON' || tag === 'INPUT' || tag === 'A' || tag === 'LABEL' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+            node = node.parentNode;
+        }
+        return false;
+    }
+    if (playerBar) {
+        playerBar.addEventListener('click', function (event) {
+            if (playerBarControlTarget(event.target)) {
+                if (event.stopPropagation) event.stopPropagation();
+                return;
+            }
+            setPlayerExpanded(!playerExpanded);
+        });
+        playerBar.addEventListener('keydown', function (event) {
+            var key = event.key || '';
+            var code = event.keyCode || event.which || 0;
+            if (key !== 'Enter' && code !== 13) return;
+            if (playerBarControlTarget(event.target)) return;
+            if (event.preventDefault) event.preventDefault();
+            setPlayerExpanded(!playerExpanded);
+        });
+    }
 
     // 監聽全螢幕狀態變更
     document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -1375,10 +1435,7 @@ function handleStateUpdate(state) {
         if (!state.youtubeState.playlist || state.youtubeState.playlist.length === 0) {
             playlist = [];
             currentVideoIndex = -1;
-            markYoutubePlaybackPaused('stop');
-            if (youtubePlayer && youtubePlayer.stopVideo) {
-                youtubePlayer.stopVideo();
-            }
+            concealYoutubePlayer();
         } else {
             var oldVideoId = getPlaylistVideoId(playlist, currentVideoIndex);
             var newVideoId = getPlaylistVideoId(state.youtubeState.playlist, state.youtubeState.currentIndex);
@@ -2383,8 +2440,7 @@ function removeFromPlaylist(index) {
             playYoutubeIndex(Math.min(index, playlist.length - 1));
         } else {
             currentVideoIndex = -1;
-            markYoutubePlaybackPaused('stop');
-            if (youtubePlayer && youtubePlayer.stopVideo) youtubePlayer.stopVideo();
+            concealYoutubePlayer();
             updatePlaylistUI();
         }
     } else {
@@ -2398,10 +2454,7 @@ function removeFromPlaylist(index) {
 function clearYoutubePlaylist() {
     playlist = [];
     currentVideoIndex = -1;
-    markYoutubePlaybackPaused('stop');
-    if (youtubePlayer && youtubePlayer.stopVideo) {
-        youtubePlayer.stopVideo();
-    }
+    concealYoutubePlayer();
     updatePlaylistUI();
     updateNavigationButtons();
     if (socket) socket.emit('queueClear');
@@ -2573,14 +2626,7 @@ socket.on('playlistCleared', function (data) {
         playlist = [];
         currentVideoIndex = -1;
         lastSentPlaylist = [];
-
-        // 停止 YouTube 播放
-        markYoutubePlaybackPaused('stop');
-        if (youtubePlayer && youtubePlayer.stopVideo) {
-            youtubePlayer.stopVideo();
-        }
-
-        // 更新 UI
+        concealYoutubePlayer();
         updatePlaylistUI();
         updateNavigationButtons();
     } else {

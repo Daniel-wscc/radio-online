@@ -483,7 +483,7 @@ img { max-width: 100%; }
     background: #000;
 }
 .yt-stage .yt-frame { position: absolute; top: 0; right: 0; bottom: 0; left: 0; height: auto; }
-#youtubeSection.has-queue .yt-stage { display: none; }
+#youtubeSection .yt-stage { display: none; }
 #youtubeSection.has-queue .yt-page { padding-bottom: 6rem; }
 .queue-head, .input-actions, .toolbar-row {
     display: flex;
@@ -541,6 +541,11 @@ img { max-width: 100%; }
     background: var(--b1);
     border-top: 1px solid var(--line);
     box-shadow: 0 -2px 20px rgba(0, 0, 0, 0.08);
+    cursor: pointer;
+}
+html.is-tv .player-bar:focus {
+    outline: 4px solid var(--p);
+    outline-offset: -4px;
 }
 .mini-player {
     display: flex;
